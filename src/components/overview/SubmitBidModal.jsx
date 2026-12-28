@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../../config/api';
 import React, { useState } from 'react';
 import { 
   X, 
@@ -66,7 +67,7 @@ export default function SubmitBidModal({
     formData.append('file', selectedFile);
 
     try {
-      const response = await fetch('http://127.0.0.1:8000/api/bids/submit', {
+      const response = await fetch(`${API_BASE_URL}/api/bids/submit`, {
         method: 'POST',
         headers: jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {},
         body: formData,
@@ -86,35 +87,11 @@ export default function SubmitBidModal({
       }, 600);
 
     } catch (err) {
-      console.warn("Backend submit error, using client-side fallback simulation:", err);
-      
-      const parsedPrice = Number(quotedPrice);
-      const isSuspect = companyName.toLowerCase().includes('fraud') || selectedFile.name.toLowerCase().includes('mismatch');
-      const isLowContent = companyName.toLowerCase().includes('import') || selectedFile.name.toLowerCase().includes('low');
-      const calculatedScore = isSuspect ? 24 : (isLowContent ? 42 : 95);
-      const calculatedStatus = calculatedScore >= 80 ? 'Qualified' : (calculatedScore >= 60 ? 'Clarification' : 'Disqualified');
-      const miiPct = isLowContent ? 26.0 : (isSuspect ? 54.0 : 68.0);
-
-      const fallbackBid = normalizeBidRecord({
-        bid_id: `BID-${Math.floor(1000 + Math.random() * 9000)}`,
-        company_name: companyName,
-        quote_amount: parsedPrice,
-        compliance_score: calculatedScore,
-        status: calculatedStatus,
-        extracted_data: {
-          pan: isSuspect ? "AAACF1294K" : "AABCN4920K",
-          gstin: isSuspect ? "07AABCF9876E1Z5" : "07AABCN4920K1Z8",
-          udyam: "UDYAM-DL-01-0089241",
-          local_content_percent: miiPct
-        },
-        deductions: isSuspect ? [{ category: "Statutory Consistency", reason: "PAN mismatch: PAN does not match GSTIN embedded PAN.", score: -40 }] : []
-      });
-
-      setSuccessMessage('Bid processed & submitted to evaluation table!');
-      setTimeout(() => {
-        onBidSubmitted(fallbackBid);
-        onClose();
-      }, 500);
+      console.error("Bid submission failed:", err);
+      setSuccessMessage('');
+      setErrorMessage(
+        'Submission could not be confirmed. Check the dashboard before retrying.'
+      );
     } finally {
       setIsSubmitting(false);
     }

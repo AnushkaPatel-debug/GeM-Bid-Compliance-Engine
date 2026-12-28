@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../../config/api';
 import React, { useState, useEffect } from 'react';
 import { 
   Trophy, 
@@ -38,7 +39,7 @@ export default function AwardModal({
     setAwardResult(null);
     try {
       const tenderId = tender.id || 'GEM/2026/B/892101';
-      const response = await fetch(`http://127.0.0.1:8000/api/tenders/${encodeURIComponent(tenderId)}/award`, {
+      const response = await fetch(`${API_BASE_URL}/api/tenders/${encodeURIComponent(tenderId)}/award`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

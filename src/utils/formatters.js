@@ -124,7 +124,7 @@ export function normalizeBidRecord(item, defaultIndex = 1) {
   const panVal = ext.pan || item.pan || "N/A";
   const gstinVal = ext.gstin || item.gstin || "N/A";
   const udyamVal = ext.udyam || item.udyam || "N/A";
-  const quoteVal = Number(item.quote_amount || item.quoted_price || item.quoteAmount || 5000000);
+  const quoteVal = Number(item.quote_amount ?? item.quoted_price ?? item.quoteAmount ?? 0);
 
   return {
     id: item.bid_id || item.id || `BID-${defaultIndex}`,
@@ -132,32 +132,30 @@ export function normalizeBidRecord(item, defaultIndex = 1) {
     legalName: item.legal_name || item.company_name || item.bidder_name || item.name,
     quoteAmount: quoteVal,
     pan: panVal,
-    panStatus: panVal !== 'N/A' && panVal ? (score < 60 ? 'Mismatch Flagged' : 'Verified') : (item.panStatus || 'Verified'),
+    panStatus: panVal !== 'N/A' ? 'Extracted' : 'Not available',
     gstin: gstinVal,
-    gstStatus: gstinVal !== 'N/A' && gstinVal ? (score < 60 ? 'Suspended' : 'Active') : (item.gstStatus || 'Active'),
+    gstStatus: gstinVal !== 'N/A' ? 'Extracted' : 'Not available',
     udyam: udyamVal,
-    msmeType: item.msmeType || "Medium Enterprise",
+    msmeType: item.msmeType || "Not verified",
     localContentPct: mii,
     localClass: mii >= 50 ? "Class-I Local Supplier" : "Non-Local Supplier",
     aiScore: score,
     status: status,
     risk_level: item.risk_level || (score >= THRESHOLD_QUALIFIED ? "Low" : (score >= THRESHOLD_CLARIFICATION ? "Medium" : "High")),
-    debarmentStatus: item.debarmentStatus || (score < 60 ? "Flagged" : "Clear (0 Incidents)"),
-    financialTurnover: item.financialTurnover || "₹18.4 Cr",
-    experienceYears: item.experienceYears || 6,
-    submittedDocsCount: item.submittedDocsCount || 14,
-    oemAuthorization: item.oemAuthorization || "Valid",
-    isoCertified: item.isoCertified !== undefined ? item.isoCertified : true,
+    debarmentStatus: "Not independently verified",
+    financialTurnover: ext.turnover?.average || item.financialTurnover || "Not available",
+    experienceYears: item.experienceYears ?? null,
+    submittedDocsCount: item.submittedDocsCount ?? null,
+    oemAuthorization: ext.oem_name || item.oemAuthorization || "Not verified",
+    isoCertified: item.isoCertified ?? null,
     ml_prediction: item.ml_prediction || null,
-    ml_status: item.ml_status || 'available',
+    ml_status: item.ml_status || 'unavailable',
     feature_provenance: item.feature_provenance || null,
     deductions: deductions,
     flags: flags,
-    auditHistory: item.audit_history || item.auditHistory || [
-      { timestamp: "Just now", action: `Bid Ingested & Evaluated (${status})`, actor: item.company_name || item.name || "Compliance Engine" }
-    ],
+    auditHistory: item.audit_history || item.auditHistory || [],
     extractedJson: ext.pan ? ext : (item.extractedJson || item),
-    evidence: item.evidence || {}
+    evidence: ext.evidence || item.evidence || {}
   };
 }
 

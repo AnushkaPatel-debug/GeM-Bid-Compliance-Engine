@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../../config/api';
 import React, { useState, useRef } from 'react';
 import { 
   UploadCloud, 
@@ -150,7 +151,16 @@ export default function VerificationLab({
     try {
       setTimeout(() => setCurrentStep(2), 250);
 
-      const response = await fetch('http://127.0.0.1:8000/api/bids/submit', {
+      const digest = await crypto.subtle.digest(
+        'SHA-256',
+        await file.arrayBuffer()
+      );
+
+      const fileHash = Array.from(new Uint8Array(digest))
+        .map(byte => byte.toString(16).padStart(2, '0'))
+        .join('');
+
+      const response = await fetch(`${API_BASE_URL}/api/bids/submit`, {
         method: 'POST',
         headers: jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {},
         body: formData,
@@ -180,7 +190,7 @@ export default function VerificationLab({
         title: `Uploaded Dossier: ${file.name}`,
         fileName: file.name,
         fileSize: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
-        fileHash: `sha256:${Math.random().toString(36).substring(2, 10)}${Math.random().toString(36).substring(2, 10)}...`,
+        fileHash: `sha256:${fileHash}`,
         bidderName: normalized.name,
         quoteAmount: normalized.quoteAmount,
         pan: normalized.pan,
@@ -188,8 +198,8 @@ export default function VerificationLab({
         udyam: normalized.udyam,
         localContentPct: normalized.localContentPct,
         localContentClass: normalized.localClass,
-        turnover: normalized.financialTurnover || "₹18.4 Cr",
-        oemAuth: normalized.oemAuthorization || "Valid OEM Authorization",
+        turnover: normalized.financialTurnover || "Not available",
+        oemAuth: normalized.oemAuthorization || "Not verified",
         aiScore: extractedScore,
         riskLevel: `${extractedRisk} Risk`,
         status: extractedStatus,
@@ -200,13 +210,7 @@ export default function VerificationLab({
         featureProvenance: normalized.feature_provenance,
         deductions: deductions,
         persistedBidId: bidId,
-        positiveHighlights: extractedScore >= THRESHOLD_QUALIFIED && deductions.length === 0 ? [
-          { title: "Statutory Identity Verified", detail: `PAN ${normalized.pan || 'Found'} & GSTIN ${normalized.gstin || 'Active'} pass registry cross-checks.` },
-          ...(normalized.localContentPct >= 50 ? [{ title: "Make in India Declaration", detail: `${normalized.localContentPct}% local value addition certified.` }] : [])
-        ] : (extractedScore >= THRESHOLD_QUALIFIED ? [
-          { title: "Statutory Identity Checked", detail: `PAN ${normalized.pan || 'Found'} & GSTIN ${normalized.gstin || 'Active'} pass baseline checks.` },
-          ...(normalized.localContentPct >= 50 ? [{ title: "Make in India Declaration", detail: `${normalized.localContentPct}% local value addition certified.` }] : [])
-        ] : []),
+        positiveHighlights: [],
         rawJson: jsonResponse
       };
 
@@ -230,108 +234,16 @@ export default function VerificationLab({
       }
 
     } catch (err) {
-      console.warn("Backend canonical submit API error, using structured fallback simulation:", err);
-      
-      setTimeout(() => setCurrentStep(3), 250);
-      setTimeout(() => setCurrentStep(4), 450);
-      setTimeout(() => {
-        setCurrentStep(5);
-        setIsAnalyzing(false);
-      }, 700);
-
-      const parsedPrice = Number(quotedPrice);
-      const isSuspectFile = file.name.toLowerCase().includes('fraud') || file.name.toLowerCase().includes('mismatch') || bidderLegalName.toLowerCase().includes('fraud');
-      const isLowContentFile = file.name.toLowerCase().includes('low') || file.name.toLowerCase().includes('import') || bidderLegalName.toLowerCase().includes('import');
-      
-      const fallbackScore = isSuspectFile ? 24 : isLowContentFile ? 42 : 96;
-      const fallbackPan = isSuspectFile ? "AAACF1294K" : "AABCN4920K";
-      const fallbackGstin = isSuspectFile ? "07AABCF9876E1Z5" : "07AABCN4920K1Z8";
-      const fallbackUdyam = isSuspectFile ? "UDYAM-DL-02-0099182" : "UDYAM-DL-01-0089241";
-      const fallbackStatus = fallbackScore >= THRESHOLD_QUALIFIED ? "Qualified" : (fallbackScore >= 60 ? "Clarification" : "Disqualified");
-      const fallbackMii = isLowContentFile ? 26.0 : (isSuspectFile ? 54.0 : 68.4);
-      const generatedBidId = `BID-${Math.floor(1000 + Math.random() * 9000)}`;
-      setPersistedBidId(generatedBidId);
-
-      const fallbackParsed = {
-        title: `Uploaded Dossier: ${file.name}`,
-        fileName: file.name,
-        fileSize: `${(file.size / (1024 * 1024)).toFixed(2)} MB`,
-        fileHash: `sha256:d89f${Math.random().toString(36).substring(2, 8)}...`,
-        bidderName: bidderLegalName,
-        quoteAmount: parsedPrice,
-        pan: fallbackPan,
-        gstin: fallbackGstin,
-        udyam: fallbackUdyam,
-        localContentPct: fallbackMii,
-        localContentClass: fallbackMii >= 50 ? "Class-I Local Supplier (>=50%)" : "Non-Local Supplier (<50%)",
-        turnover: "₹18.4 Cr",
-        oemAuth: isSuspectFile ? "Forged Watermark Detected" : "Valid OEM Authorization",
-        aiScore: fallbackScore,
-        riskLevel: fallbackScore >= THRESHOLD_QUALIFIED ? "Low Risk (Compliant)" : fallbackScore >= 60 ? "Moderate Risk" : "Critical Risk (Fraud Flags)",
-        status: fallbackStatus,
-        persistedBidId: generatedBidId,
-        deductions: isSuspectFile ? [
-          { score: -40, category: "Statutory Fraud", reason: `PAN ${fallbackPan} does not match GSTIN digits 3-12 (${fallbackGstin.slice(2, 12)})` },
-          { score: -20, category: "Tax Compliance", reason: "GST Registration is SUSPENDED on CBIC portal" }
-        ] : isLowContentFile ? [
-          { score: -50, category: "Make in India Policy", reason: `Mandatory Class-I Local Content is >=50%. Bidder declared ${fallbackMii}%` }
-        ] : [],
-        positiveHighlights: fallbackScore >= THRESHOLD_QUALIFIED ? [
-          { title: "Statutory Identity Match", detail: `PAN ${fallbackPan} and GSTIN ${fallbackGstin} are active in CBIC MCA gateway.` },
-          { title: "Class-I Local Content", detail: `${fallbackMii}% verified domestic value addition.` }
-        ] : [],
-        rawJson: {
-          id: generatedBidId,
-          bid_id: generatedBidId,
-          compliance_score: fallbackScore,
-          status: fallbackStatus,
-          risk_level: fallbackScore >= THRESHOLD_QUALIFIED ? "Low" : (fallbackScore >= 60 ? "Medium" : "High"),
-          quote_amount: parsedPrice,
-          quoted_price: parsedPrice,
-          extracted_data: {
-            pan: fallbackPan,
-            gstin: fallbackGstin,
-            udyam: fallbackUdyam,
-            epfo: isSuspectFile ? null : "DLCPM0019284000",
-            local_content_percent: fallbackMii
-          },
-          deductions: isSuspectFile ? [
-            { score: -40, category: "Statutory Fraud", reason: `PAN ${fallbackPan} does not match GSTIN digits 3-12` }
-          ] : [],
-          note: "Canonical workflow fallback."
-        }
-      };
-
-      setCustomVerifiedCase(fallbackParsed);
-      setStatusMessage(`Processed & persisted bid ${generatedBidId} to evaluation table.`);
-
-      if (fallbackStatus.toLowerCase() === 'qualified') {
-        setShowQualifiedPopup(true);
-        try {
-          confetti({
-            particleCount: 100,
-            spread: 80,
-            origin: { y: 0.62 },
-          });
-        } catch (e) {}
-      }
-
-      if (onDossierVerified) {
-        onDossierVerified(normalizeBidRecord({
-          bid_id: generatedBidId,
-          company_name: bidderLegalName,
-          quote_amount: parsedPrice,
-          compliance_score: fallbackScore,
-          status: fallbackStatus,
-          extracted_data: {
-            pan: fallbackPan,
-            gstin: fallbackGstin,
-            udyam: fallbackUdyam,
-            local_content_percent: fallbackMii
-          },
-          deductions: fallbackParsed.deductions
-        }));
-      }
+      console.error("Bid verification failed:", err);
+      setIsAnalyzing(false);
+      setCurrentStep(0);
+      setFailedStep(1);
+      setCustomVerifiedCase(null);
+      setShowQualifiedPopup(false);
+      setFormError(
+        'Verification could not be confirmed. Check the dashboard before retrying.'
+      );
+      setStatusMessage('Verification failed. No simulated result generated.');
     }
   };
 

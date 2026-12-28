@@ -1,3 +1,4 @@
+import { API_BASE_URL } from './config/api';
 import React, { useState, useEffect } from 'react';
 import Sidebar from './components/layout/Sidebar';
 import Topbar from './components/layout/Topbar';
@@ -24,8 +25,8 @@ import {
 export default function App() {
   // Tab/view switching using state variable `currentView` ('overview' | 'verify' | 'tender_matrix' | 'audit' | 'rules' | 'registry' | 'analytics' | 'settings')
   const [currentView, setCurrentView] = useState('overview');
-  const [isLoggedIn, setIsLoggedIn] = useState(() => sessionStorage.getItem('bidwise_logged_in') === '1');
-  const [userEmail, setUserEmail] = useState(() => sessionStorage.getItem('bidwise_user_email') || 'officer@bidwise.gov.in');
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [userEmail, setUserEmail] = useState('');
   
   // Theme System (Light / Dark mode persisted in localStorage)
   const [theme, setTheme] = useState(() => {
@@ -54,70 +55,103 @@ export default function App() {
   const [apiConnected, setApiConnected] = useState(false);
   const [jwtToken, setJwtToken] = useState('');
 
-  const handleLogin = ({ email }) => {
-    sessionStorage.setItem('bidwise_logged_in', '1');
-    sessionStorage.setItem('bidwise_user_email', email);
-    setUserEmail(email);
+  const handleLogin = async ({ email, password }) => {
+    const res = await fetch(`${API_BASE_URL}/api/auth/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+
+    if (!res.ok) {
+      throw new Error(
+        res.status === 401
+          ? 'Invalid email or password.'
+          : 'Login failed. Please try again.'
+      );
+    }
+
+    const data = await res.json();
+
+    if (!data.token || !data.user) {
+      throw new Error('Invalid authentication response.');
+    }
+
+    setJwtToken(data.token);
+    setUserEmail(data.user.email);
     setIsLoggedIn(true);
   };
 
   const handleLogout = () => {
     sessionStorage.removeItem('bidwise_logged_in');
     sessionStorage.removeItem('bidwise_user_email');
+    sessionStorage.removeItem('bidwise_jwt');
+
+    setJwtToken('');
+    setUserEmail('');
     setIsLoggedIn(false);
+    setBidders([]);
+    setTender(INITIAL_TENDER);
+    setSelectedBidderForInspect(null);
+    setIsInspectionDrawerOpen(false);
+    setIsSubmitBidModalOpen(false);
+    setApiConnected(false);
+    setSearchQuery('');
+    setFilterStatus('all');
     setCurrentView('overview');
   };
 
-  // JWT session for the active GeM tender. The tender ID is carried as the token subject.
   useEffect(() => {
-    async function issueTenderToken() {
-      try {
-        const res = await fetch('http://127.0.0.1:8000/api/auth/token', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ tender_id: tender.id, role: 'procurement_officer' }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (data.token) {
-            setJwtToken(data.token);
-            sessionStorage.setItem('bidwise_jwt', data.token);
-          }
-        }
-      } catch (err) {
-        // Backend may be offline during UI-only demos; keep the interface usable.
-        const cached = sessionStorage.getItem('bidwise_jwt');
-        if (cached) setJwtToken(cached);
-      }
-    }
-    issueTenderToken();
-  }, [tender.id]);
+    if (!isLoggedIn || !jwtToken) return;
 
-  // DYNAMIC TABLE FETCH ON MOUNT: GET http://127.0.0.1:8000/api/bids
-  useEffect(() => {
+    const controller = new AbortController();
+
     async function fetchBids() {
       try {
-        const res = await fetch('http://127.0.0.1:8000/api/bids');
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data)) {
-            setApiConnected(true);
-            if (data.length === 0) {
-              setBidders([]);
-            } else {
-              // Normalize fetched bids using unified schema
-              const normalizedBids = data.map((item, idx) => normalizeBidRecord(item, idx + 1));
-              setBidders(normalizedBids);
-            }
-          }
+        const res = await fetch(`${API_BASE_URL}/api/bids`, {
+          headers: {
+            Authorization: `Bearer ${jwtToken}`
+          },
+          signal: controller.signal
+        });
+
+        if (controller.signal.aborted) return;
+
+        if (res.status === 401) {
+          handleLogout();
+          return;
+        }
+
+        if (!res.ok) {
+          throw new Error('Unable to load bids');
+        }
+
+        const data = await res.json();
+
+        if (!controller.signal.aborted && Array.isArray(data)) {
+          setBidders(
+            data.map((item, idx) =>
+              normalizeBidRecord(item, idx + 1)
+            )
+          );
+          setApiConnected(true);
         }
       } catch (err) {
-        console.info("Backend GET http://127.0.0.1:8000/api/bids is offline, initializing default dataset.", err);
+        if (!controller.signal.aborted) {
+          setApiConnected(false);
+          console.error('Unable to load bids', err);
+        }
       }
     }
 
     fetchBids();
-  }, []);
+
+    const expiryTimer = setTimeout(handleLogout, 3600000);
+
+    return () => {
+      controller.abort();
+      clearTimeout(expiryTimer);
+    };
+  }, [isLoggedIn, jwtToken]);
 
   // Derived counts for Overview StatCards
   const totalEvaluated = bidders.length;
@@ -138,7 +172,7 @@ export default function App() {
         const newAudit = {
           timestamp: "Just now",
           action: `Officer changed status to ${newStatus}`,
-          actor: "Devendra Verma (Jt. Dir)",
+          actor: userEmail,
         };
         return {
           ...b,

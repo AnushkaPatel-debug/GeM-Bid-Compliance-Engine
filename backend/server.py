@@ -4,9 +4,6 @@ import os
 import sys
 import json
 import time
-import hmac
-import hashlib
-import base64
 from pathlib import Path
 
 # Ensure root directory is in sys.path
@@ -36,44 +33,25 @@ app = FastAPI(title="GeM Bid Compliance Engine", lifespan=lifespan)
 # CORS middleware for frontend connection
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173"
+        ).split(",")
+        if origin.strip()
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-JWT_SECRET = os.getenv("JWT_SECRET", "bidwise-demo-secret-change-in-production").encode()
 
 # Standardized qualification threshold constants (Task 6)
 THRESHOLD_QUALIFIED = 80
 THRESHOLD_CLARIFICATION = 60
 
-def _b64url(data: bytes) -> str:
-    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
-def create_jwt(subject: str, role: str = "procurement_officer", ttl_seconds: int = 3600) -> str:
-    header = {"alg": "HS256", "typ": "JWT"}
-    payload = {"sub": subject, "role": role, "iat": int(time.time()), "exp": int(time.time()) + ttl_seconds}
-    encoded_header = _b64url(json.dumps(header, separators=(",", ":")).encode())
-    encoded_payload = _b64url(json.dumps(payload, separators=(",", ":")).encode())
-    signing_input = f"{encoded_header}.{encoded_payload}".encode()
-    signature = hmac.new(JWT_SECRET, signing_input, hashlib.sha256).digest()
-    return f"{encoded_header}.{encoded_payload}.{_b64url(signature)}"
 
-def verify_jwt(authorization: str | None) -> dict:
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Bearer JWT required")
-    token = authorization.split(" ", 1)[1]
-    try:
-        head, body, sig = token.split(".")
-        expected = _b64url(hmac.new(JWT_SECRET, f"{head}.{body}".encode(), hashlib.sha256).digest())
-        if not hmac.compare_digest(sig, expected):
-            raise ValueError("signature")
-        payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-        if payload.get("exp", 0) < time.time():
-            raise ValueError("expired")
-        return payload
-    except Exception:
-        raise HTTPException(status_code=401, detail="Invalid or expired JWT")
 
 def parse_bid_pdf(file_bytes):
     """
@@ -286,24 +264,61 @@ class AwardRequest(BaseModel):
 # API Endpoints
 # -------------------------------------------------------------------------
 
+from backend.database import User
+from backend.security.auth import login_user
+from backend.security.dependencies import (
+    get_current_user,
+    require_officer,
+    require_admin
+)
+
+class LoginRequest(BaseModel):
+    email: str
+    password: str
+
+
 @app.post("/api/auth/token")
-async def issue_tender_token(payload: dict):
-    tender_id = str(payload.get("tender_id", "GEM/2026/B/892101")).strip()
-    role = str(payload.get("role", "procurement_officer"))
-    return {"token": create_jwt(tender_id, role), "token_type": "Bearer", "subject": tender_id, "expires_in": 3600}
+def issue_access_token(
+    payload: LoginRequest,
+    db: Session = Depends(get_db)
+):
+    result = login_user(db, payload.email, payload.password)
+
+    if result is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password"
+        )
+
+    return result
 
 
-@app.get("/api/bids")
+@app.get("/api/auth/me")
+def get_profile(user: User = Depends(get_current_user)):
+    return {
+        "id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "role": user.role
+    }
+
+
+@app.get("/api/bids", dependencies=[Depends(require_officer)])
 async def get_bids(db: Session = Depends(get_db)):
     """Reads all persisted bids from SQLite, newest submissions first (Task 4)."""
-    bids = db.query(Bid).order_by(Bid.id.desc()).all()
+    bids = db.query(Bid).filter(
+        Bid.tender_id == "GEM/2026/B/892101"
+    ).order_by(Bid.id.desc()).all()
     return [format_bid_payload(b) for b in bids]
 
 
-@app.get("/api/bids/{bid_id}")
+@app.get("/api/bids/{bid_id}", dependencies=[Depends(require_officer)])
 async def get_bid_detail(bid_id: str, db: Session = Depends(get_db)):
     """Returns detailed bid info, extracted data, deductions, and audit history (Task 5)."""
-    bid = db.query(Bid).filter(Bid.bid_id == bid_id).first()
+    bid = db.query(Bid).filter(
+        Bid.bid_id == bid_id,
+        Bid.tender_id == "GEM/2026/B/892101"
+    ).first()
     if not bid:
         raise HTTPException(status_code=404, detail=f"Bid '{bid_id}' not found")
 
@@ -322,7 +337,7 @@ async def get_bid_detail(bid_id: str, db: Session = Depends(get_db)):
     return payload
 
 
-@app.post("/api/bids/submit")
+@app.post("/api/bids/submit", dependencies=[Depends(require_officer)])
 async def submit_bid(
     company_name: str = Form(...),
     quoted_price: float = Form(...),
@@ -337,9 +352,8 @@ async def submit_bid(
     applies statutory business rules, persists the Bid record, Deductions, and AuditLog to SQLite,
     and returns the complete unified bid assessment payload for live Overview and L1 evaluation.
     """
-    claims = verify_jwt(authorization)
-    if claims.get("sub") != tender_id:
-        raise HTTPException(status_code=403, detail="JWT subject does not match tender")
+    if tender_id != "GEM/2026/B/892101":
+        raise HTTPException(status_code=403, detail="Tender access denied")
     if quoted_price <= 0:
         raise HTTPException(status_code=400, detail="Quoted price must be positive")
 
@@ -422,14 +436,13 @@ async def submit_bid(
     return format_bid_payload(bid)
 
 
-@app.post("/api/verify")
+@app.post("/api/verify", dependencies=[Depends(require_officer)])
 async def verify_bid(file: UploadFile = File(...), authorization: str | None = Header(default=None)):
     """
     STATELESS VERIFICATION PREVIEW / DRY-RUN ENDPOINT:
     Analyzes and previews extracted document criteria and ML risk assessment without creating
     a persistent SQLite bid record. For official persistent bid submission, use POST /api/bids/submit.
     """
-    verify_jwt(authorization)
     contents = await file.read()
     data = parse_bid_pdf(contents)
     score, deductions, status, risk_level = evaluate_compliance(data)
@@ -468,7 +481,7 @@ async def verify_bid(file: UploadFile = File(...), authorization: str | None = H
     }
 
 
-@app.patch("/api/bids/{bid_id}/status")
+@app.patch("/api/bids/{bid_id}/status", dependencies=[Depends(require_officer)])
 async def update_bid_status(
     bid_id: str, 
     payload: StatusUpdateRequest, 
@@ -476,8 +489,10 @@ async def update_bid_status(
     db: Session = Depends(get_db)
 ):
     """Updates manual officer decision and creates auditable log record (Task 6)."""
-    verify_jwt(authorization)
-    bid = db.query(Bid).filter(Bid.bid_id == bid_id).first()
+    bid = db.query(Bid).filter(
+        Bid.bid_id == bid_id,
+        Bid.tender_id == "GEM/2026/B/892101"
+    ).first()
     if not bid:
         raise HTTPException(status_code=404, detail=f"Bid '{bid_id}' not found")
 
@@ -513,10 +528,13 @@ async def update_bid_status(
     return format_bid_payload(bid)
 
 
-@app.get("/api/bids/{bid_id}/audit")
+@app.get("/api/bids/{bid_id}/audit", dependencies=[Depends(require_officer)])
 async def get_bid_audit_logs(bid_id: str, db: Session = Depends(get_db)):
     """Returns chronological audit history for a bid (Task 7)."""
-    bid = db.query(Bid).filter(Bid.bid_id == bid_id).first()
+    bid = db.query(Bid).filter(
+        Bid.bid_id == bid_id,
+        Bid.tender_id == "GEM/2026/B/892101"
+    ).first()
     if not bid:
         raise HTTPException(status_code=404, detail=f"Bid '{bid_id}' not found")
 
@@ -533,7 +551,7 @@ async def get_bid_audit_logs(bid_id: str, db: Session = Depends(get_db)):
     ]
 
 
-@app.post("/api/tenders/{tender_id:path}/award")
+@app.post("/api/tenders/{tender_id:path}/award", dependencies=[Depends(require_officer)])
 async def award_tender(
     tender_id: str, 
     payload: AwardRequest, 
@@ -547,9 +565,8 @@ async def award_tender(
     2. Selected bid must be the lowest priced compliant offer (L1).
     3. Tender must not already be awarded or frozen.
     """
-    claims = verify_jwt(authorization)
-    if claims.get("sub") != tender_id:
-        raise HTTPException(status_code=403, detail="JWT subject does not match tender")
+    if tender_id != "GEM/2026/B/892101":
+        raise HTTPException(status_code=403, detail="Tender access denied")
 
     tender = db.query(Tender).filter(Tender.tender_id == tender_id).first()
     if not tender:
@@ -607,7 +624,7 @@ async def award_tender(
     }
 
 
-@app.post("/api/demo/reset")
+@app.post("/api/demo/reset", dependencies=[Depends(require_admin)])
 async def api_reset_demo():
     """Reset the database: clears bids and related records, preserves active tender, leaving bidder table empty."""
     try:
@@ -617,14 +634,17 @@ async def api_reset_demo():
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@app.delete("/api/bids/{bid_id}")
+@app.delete("/api/bids/{bid_id}", dependencies=[Depends(require_admin)])
 async def delete_bid(
     bid_id: str, 
     authorization: str | None = Header(default=None), 
     db: Session = Depends(get_db)
 ):
     """Deletes a test bid submission to prevent test suite pollution."""
-    bid = db.query(Bid).filter(Bid.bid_id == bid_id).first()
+    bid = db.query(Bid).filter(
+        Bid.bid_id == bid_id,
+        Bid.tender_id == "GEM/2026/B/892101"
+    ).first()
     if not bid:
         raise HTTPException(status_code=404, detail=f"Bid '{bid_id}' not found")
     db.delete(bid)

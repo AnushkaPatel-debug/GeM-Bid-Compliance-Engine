@@ -17,31 +17,36 @@ import {
 } from 'lucide-react';
 
 export default function LoginScreen({ onLogin, theme = 'dark', onToggleTheme }) {
-  const [email, setEmail] = useState('officer@bidwise.gov.in');
-  const [password, setPassword] = useState('officer2026');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
-  const [selectedRole, setSelectedRole] = useState('procurement_officer');
+  const [loading, setLoading] = useState(false);
 
-  const presetRoles = [
-    { id: 'procurement_officer', label: 'Procurement Officer', email: 'officer@bidwise.gov.in', dept: 'MeitY / GeM' },
-    
-  ];
-
-  const handleRoleSelect = (role) => {
-    setSelectedRole(role.id);
-    setEmail(role.email);
-    setPassword('officer2026');
-    setError('');
-  };
-
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
-    if (!email.trim() || password.length < 4) {
-      setError('Please enter an authorized officer email and at least a 4-character passcode.');
+
+    if (loading) return;
+
+    setError('');
+
+    if (!email.trim() || !password) {
+      setError('Please enter your email and password.');
       return;
     }
-    onLogin({ email: email.trim(), role: selectedRole });
+
+    setLoading(true);
+
+    try {
+      await onLogin({
+        email: email.trim(),
+        password
+      });
+    } catch (err) {
+      setError(err.message || 'Unable to connect to backend.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
@@ -57,7 +62,7 @@ export default function LoginScreen({ onLogin, theme = 'dark', onToggleTheme }) 
           <div className="bidwise-login-gem-badge">GeM</div>
           <div>
             <div className="text-[11px] font-bold tracking-wider text-slate-400 uppercase">
-              Government of India
+              Independent Portfolio Project
             </div>
             <div className="text-xs font-extrabold text-slate-800 dark:text-slate-100">
               Procurement Evaluation Layer
@@ -103,34 +108,10 @@ export default function LoginScreen({ onLogin, theme = 'dark', onToggleTheme }) 
         {/* Heading & Subtitle */}
         <div className="bidwise-login-heading">
           <span>
-            <LockKeyhole size={13} /> Official Officer Sign In
+            <LockKeyhole size={13} /> Secure Officer Sign In
           </span>
           <h1>Evaluation Workspace</h1>
           <p>Sign in to evaluate active GeM technical bids, audit statutory compliance, and review L1 pricing.</p>
-        </div>
-
-        {/* Preset Officer Quick-Select */}
-        <div className="mb-4">
-          <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-2 flex items-center justify-between">
-           
-          </div>
-          <div className="grid grid-cols-3 gap-2">
-            {presetRoles.map((role) => (
-              <button
-                key={role.id}
-                type="button"
-                onClick={() => handleRoleSelect(role)}
-                className={`p-2 rounded-xl border text-left transition-all ${
-                  selectedRole === role.id
-                    ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 dark:border-emerald-500 text-emerald-900 dark:text-emerald-200 ring-1 ring-emerald-500/20'
-                    : 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-300'
-                }`}
-              >
-                <div className="font-bold text-[10px] truncate leading-tight">{role.label}</div>
-                <div className="text-[9px] text-slate-400 dark:text-slate-500 truncate mt-0.5">{role.dept}</div>
-              </button>
-            ))}
-          </div>
         </div>
 
         {/* Login Form */}
@@ -138,13 +119,13 @@ export default function LoginScreen({ onLogin, theme = 'dark', onToggleTheme }) 
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
               <Mail size={13} className="text-slate-400" />
-              <span>Official Email Address</span>
+              <span>Email Address</span>
             </label>
             <input 
               value={email} 
               onChange={e => setEmail(e.target.value)} 
               type="email" 
-              placeholder="officer@bidwise.gov.in"
+              placeholder="Enter your email" autoComplete="username"
               required
               className="w-full h-11 px-3.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-slate-900 dark:text-white"
             />
@@ -163,7 +144,7 @@ export default function LoginScreen({ onLogin, theme = 'dark', onToggleTheme }) 
                 value={password} 
                 onChange={e => setPassword(e.target.value)} 
                 type={showPassword ? "text" : "password"} 
-                placeholder="Enter password"
+                placeholder="Enter password" autoComplete="current-password"
                 required
                 className="w-full h-11 pl-3.5 pr-10 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 focus:bg-white dark:focus:bg-slate-800 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 text-slate-900 dark:text-white font-mono"
               />
@@ -184,8 +165,8 @@ export default function LoginScreen({ onLogin, theme = 'dark', onToggleTheme }) 
             </div>
           )}
 
-          <button className="bidwise-login-button mt-4" type="submit">
-            <span>Sign In to Evaluation Layer</span>
+          <button className="bidwise-login-button mt-4" type="submit" disabled={loading}>
+            <span>{loading ? 'Signing in...' : 'Sign In to Evaluation Layer'}</span>
             <ArrowRight size={15} />
           </button>
         </form>

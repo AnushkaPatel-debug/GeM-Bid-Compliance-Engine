@@ -52,16 +52,6 @@ def extract_pan(pages: List[Dict[str, Any]], raw_text: str, gstin_found: Optiona
             "evidence": standalone_res["evidence"]
         }
 
-    # Cross-reference with GSTIN if available
-    if gstin_found and len(gstin_found) == 15:
-        embedded_pan = gstin_found[2:12]
-        if re.match(r'^[A-Z]{5}[0-9]{4}[A-Z]$', embedded_pan):
-            return {
-                "value": embedded_pan,
-                "page": 1,
-                "evidence": f"Derived & verified from GSTIN identity segment ({gstin_found})"
-            }
-
     return {"value": None, "page": None, "evidence": None}
 
 def extract_gstin(pages: List[Dict[str, Any]], raw_text: str) -> Dict[str, Any]:

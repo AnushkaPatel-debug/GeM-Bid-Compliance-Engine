@@ -1,7 +1,7 @@
 import os
 import time
 from pathlib import Path
-from sqlalchemy import create_engine, Column, Integer, String, Float, Text, ForeignKey, DateTime, text
+from sqlalchemy import create_engine, Column, Integer, String, Float, Text, ForeignKey, DateTime, text, Boolean
 from sqlalchemy.orm import declarative_base, sessionmaker, relationship
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -565,3 +565,18 @@ if __name__ == "__main__":
         init_db()
         print("[DATABASE] Initialized successfully with 0 pre-seeded bidders.")
 
+
+
+# -------------------------------------------------------------------------
+# Authentication User Model
+# -------------------------------------------------------------------------
+
+class User(Base):
+    __tablename__ = "users"
+
+    id = Column(Integer, primary_key=True, index=True)
+    email = Column(String(255), unique=True, index=True, nullable=False)
+    full_name = Column(String(255), nullable=False)
+    password_hash = Column(String(512), nullable=False)
+    role = Column(String(50), nullable=False, default="procurement_officer")
+    is_active = Column(Boolean, nullable=False, default=True)

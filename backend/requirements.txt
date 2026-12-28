@@ -27,3 +27,7 @@ scipy==1.18.1
 cryptography>=47.0.0
 python-dotenv>=1.2.0
 pytest>=9.0.0
+
+# Authentication
+pwdlib[argon2]>=0.2.0
+PyJWT>=2.10.0,<3

@@ -1,3 +1,4 @@
+import { API_BASE_URL } from '../../config/api';
 import React, { useState, useEffect } from 'react';
 import { 
   X, 
@@ -48,29 +49,15 @@ export default function InspectionDrawer({
 
     if (bidder?.id) {
       setLoadingAudit(true);
-      fetch(`http://127.0.0.1:8000/api/bids/${bidder.id}/audit`, {
+      fetch(`${API_BASE_URL}/api/bids/${bidder.id}/audit`, {
         headers: jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {},
       })
         .then(res => res.ok ? res.json() : null)
         .then(data => {
-          if (Array.isArray(data) && data.length > 0) {
-            setAuditLogs(data);
-          } else if (bidder.auditHistory) {
-            setAuditLogs(bidder.auditHistory);
-          } else {
-            setAuditLogs([
-              {
-                action: 'Automated Extraction & Rule Verification',
-                timestamp: '08 Sep 2026, 10:14 AM',
-                actor: 'Compliance Engine',
-                new_status: bidder.status || 'Qualified',
-                officer_remark: 'Initial dossier ingestion and statutory criteria screening.'
-              }
-            ]);
-          }
+          setAuditLogs(Array.isArray(data) ? data : []);
         })
         .catch(() => {
-          if (bidder.auditHistory) setAuditLogs(bidder.auditHistory);
+          setAuditLogs([]);
         })
         .finally(() => setLoadingAudit(false));
     }
@@ -81,95 +68,72 @@ export default function InspectionDrawer({
   const scoreStyle = getScoreColor(bidder.aiScore);
   const statusStyle = getStatusBadge(bidder.status);
 
-  // Statutory checks breakdown
+  // Document-derived checks; not live registry verification.
+  const pan = bidder.pan || '';
+  const gstin = bidder.gstin || '';
+
+  const hasIdentity =
+    /^[A-Z]{5}[0-9]{4}[A-Z]$/.test(pan) &&
+    /^[0-9A-Z]{15}$/.test(gstin);
+
+  const identityMatches =
+    hasIdentity && gstin.slice(2, 12) === pan;
+
   const statutoryChecks = [
     {
       id: 'pan_gst',
       title: 'PAN & GSTIN Identity Consistency',
-      desc: 'Digits 3 to 12 of GSTIN match PAN card entity.',
-      status: bidder.panStatus === 'Verified' && bidder.gstStatus === 'Active' ? 'PASS' : 'FAIL',
-      detail: bidder.panStatus === 'Verified' 
-        ? `PAN: ${bidder.pan} matches GSTIN: ${bidder.gstin} (Active on CBIC Mock Gateway)`
-        : `PAN Mismatch: Declared PAN ${bidder.pan} is linked to a suspended/different GSTIN entity.`,
+      desc: 'Document-level identity comparison.',
+      status: !hasIdentity ? 'WARNING' : identityMatches ? 'PASS' : 'FAIL',
+      detail: !hasIdentity
+        ? 'Insufficient extracted identity data.'
+        : identityMatches
+          ? 'PAN matches the GSTIN identity segment.'
+          : 'PAN and GSTIN identity segments differ.'
     },
     {
       id: 'debarment',
-      title: 'GeM Central Debarment & Vigilance Check',
-      desc: 'Cross-checked against GeM and Central Vigilance Commission blacklists.',
-      status: (bidder.debarmentStatus || '').includes('Clear') ? 'PASS' : ((bidder.debarmentStatus || '').includes('Under') ? 'WARNING' : 'FAIL'),
-      detail: bidder.debarmentStatus || 'Clear (0 Incidents)',
+      title: 'Debarment Screening',
+      desc: 'External registry verification required.',
+      status: 'WARNING',
+      detail: 'No live government registry verification performed.'
     },
     {
       id: 'mii_content',
-      title: 'Make in India (MII) Local Content %',
-      desc: 'Mandatory >=50% domestic value addition certificate signed by practicing CA.',
-      status: (bidder.localContentPct || 0) >= 50 ? 'PASS' : 'FAIL',
-      detail: `Achieved ${bidder.localContentPct || 0}% local content (${bidder.localClass || 'Supplier'}). Minimum threshold is 50%.`,
+      title: 'Local Content Declaration',
+      desc: 'Document extraction; certification requires review.',
+      status: 'WARNING',
+      detail: bidder.extractedJson?.local_content_percent != null
+        ? `Declared local content: ${bidder.extractedJson.local_content_percent}%`
+        : 'Local content declaration unavailable.'
     },
     {
       id: 'financial',
-      title: 'Financial Turnover & Net Worth Criterion',
-      desc: 'Minimum average annual turnover of ₹3.00 Cr in last 3 financial years.',
-      status: (bidder.financialTurnover || '').includes('Below') ? 'FAIL' : 'PASS',
-      detail: bidder.financialTurnover || '₹18.4 Cr (Verified)',
+      title: 'Financial Turnover',
+      desc: 'Extracted financial information.',
+      status: 'WARNING',
+      detail: bidder.financialTurnover || 'Not available'
     },
     {
       id: 'oem_auth',
-      title: 'OEM Manufacturer Authorization Endorsement',
-      desc: 'Manufacturer Authorization Form (MAF) with valid cryptographic signature.',
-      status: (bidder.oemAuthorization || '').includes('Valid') ? 'PASS' : ((bidder.oemAuthorization || '').includes('Clarification') ? 'WARNING' : 'FAIL'),
-      detail: bidder.oemAuthorization || 'Valid OEM Endorsement',
+      title: 'OEM Authorization',
+      desc: 'Independent certificate verification required.',
+      status: 'WARNING',
+      detail: bidder.oemAuthorization || 'Not verified'
     }
   ];
 
-  // Document Evidence Records
-  const evidenceRecords = [
-    {
-      id: 'pan',
-      field: 'PAN Certificate',
-      value: bidder.pan || 'AABCN4920K',
-      page: 1,
-      icon: CreditCard,
-      status: bidder.panStatus === 'Verified' ? 'PASS' : 'FAIL',
-      evidence: `Extracted permanent account number '${bidder.pan || "AABCN4920K"}' matching legal entity name '${bidder.legalName || bidder.name}' on Page 1 header block.`
-    },
-    {
-      id: 'gstin',
-      field: 'GSTIN Registration',
-      value: bidder.gstin || '07AABCN4920K1Z8',
-      page: 2,
-      icon: Receipt,
-      status: bidder.gstStatus === 'Active' ? 'PASS' : 'FAIL',
-      evidence: `15-digit GSTIN '${bidder.gstin || "07AABCN4920K1Z8"}' verified. Digits 3-12 '${(bidder.gstin || "07AABCN4920K1Z8").slice(2, 12)}' match PAN entity structure.`
-    },
-    {
-      id: 'mii',
-      field: 'MII Local Content Declaration',
-      value: `${bidder.localContentPct || 0}% (${bidder.localClass || 'Local Supplier'})`,
-      page: 4,
-      icon: ShieldCheck,
-      status: (bidder.localContentPct || 0) >= 50 ? 'PASS' : 'FAIL',
-      evidence: `Statutory Form-A declaration: Local Value Addition declared at ${bidder.localContentPct || 0}%, verified with Practicing CA Certificate (ICAI-509123).`
-    },
-    {
-      id: 'oem',
-      field: 'OEM Authorization Form',
-      value: bidder.oemAuthorization || 'Valid Partner Authorization',
-      page: 6,
-      icon: FileCheck2,
-      status: (bidder.oemAuthorization || '').includes('Valid') ? 'PASS' : 'WARNING',
-      evidence: `Manufacturer Authorization Form (MAF) issued by Original Equipment Manufacturer with valid authorized signatory stamp on Page 6.`
-    },
-    {
-      id: 'financial',
-      field: 'Turnover & Balance Sheet (3 Yrs)',
-      value: bidder.financialTurnover || '₹18.4 Cr Avg',
-      page: 9,
-      icon: FileSpreadsheet,
-      status: 'PASS',
-      evidence: `Audited balance sheets for FY 2023-24, 2024-25, 2025-26 confirm average annual turnover exceeding the ₹3.00 Cr requirement with positive net worth.`
-    }
-  ];
+  const evidenceRecords = Object.entries(
+    bidder.evidence || {}
+  ).map(([key, record]) => ({
+    id: key,
+    field: record.field || key,
+    value: record.value ?? 'Not available',
+    page: record.page ?? 'Unknown',
+    icon: FileText,
+    status: 'WARNING',
+    evidence: record.evidence || 'No source excerpt available.'
+  }));
 
   const toggleEvidenceCollapse = (id) => {
     setExpandedEvidence(prev => ({ ...prev, [id]: !prev[id] }));
@@ -181,7 +145,7 @@ export default function InspectionDrawer({
     setActionError(null);
 
     try {
-      const res = await fetch(`http://127.0.0.1:8000/api/bids/${bidder.id}/status`, {
+      const res = await fetch(`${API_BASE_URL}/api/bids/${bidder.id}/status`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
@@ -201,7 +165,7 @@ export default function InspectionDrawer({
       onUpdateBidderDecision(bidder.id, newStatus, remarks);
 
       // Refresh audit logs
-      const auditRes = await fetch(`http://127.0.0.1:8000/api/bids/${bidder.id}/audit`, {
+      const auditRes = await fetch(`${API_BASE_URL}/api/bids/${bidder.id}/audit`, {
         headers: jwtToken ? { Authorization: `Bearer ${jwtToken}` } : {},
       });
       if (auditRes.ok) {
@@ -212,10 +176,11 @@ export default function InspectionDrawer({
       setActionSuccess(`Bid status updated to "${newStatus}" and recorded in audit trail.`);
       setTimeout(() => setActionSuccess(null), 3500);
     } catch (err) {
-      console.warn("PATCH bid status failed, updating local state:", err);
-      onUpdateBidderDecision(bidder.id, newStatus, remarks);
-      setActionSuccess(`Updated to "${newStatus}" (Local session).`);
-      setTimeout(() => setActionSuccess(null), 3500);
+      console.error("Bid status update failed:", err);
+      setActionSuccess(null);
+      setActionError(
+        'Update could not be confirmed. Refresh the bid before retrying.'
+      );
     } finally {
       setIsSubmitting(false);
     }
