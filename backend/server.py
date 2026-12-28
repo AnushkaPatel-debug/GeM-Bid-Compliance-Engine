@@ -26,6 +26,8 @@ from backend.ml.ml_adapter import evaluate_bid_ml_compliance
 async def lifespan(app: FastAPI):
     # Initialize SQLite database and perform safe one-time seeding (Task 1 & Task 12)
     init_db()
+    from backend.security.bootstrap import bootstrap_officer
+    bootstrap_officer()
     yield
 
 app = FastAPI(title="GeM Bid Compliance Engine", lifespan=lifespan)
