@@ -46,6 +46,11 @@ app.add_middleware(
 )
 
 
+@app.get("/health")
+def health_check():
+    return {"status": "healthy", "service": "bidwise"}
+
+
 # Standardized qualification threshold constants (Task 6)
 THRESHOLD_QUALIFIED = 80
 THRESHOLD_CLARIFICATION = 60
